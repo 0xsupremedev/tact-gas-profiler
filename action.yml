@@ -1,0 +1,71 @@
+name: 'Tact Gas Profiler'
+description: 'Compare gas consumption between PR and base branch for Tact smart contracts'
+author: '0xsupremedev'
+
+inputs:
+  github-token:
+    description: 'GitHub token for posting comments'
+    required: true
+  threshold:
+    description: 'Warning threshold percentage for gas increase'
+    required: false
+    default: '10'
+  baseline-branch:
+    description: 'Branch to compare against'
+    required: false
+    default: 'main'
+
+outputs:
+  has-regression:
+    description: 'Whether gas regression was detected'
+  diff-report:
+    description: 'Markdown diff report'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+
+    - name: Install dependencies
+      shell: bash
+      run: npm install
+
+    - name: Run tests and generate gas report
+      shell: bash
+      run: npx blueprint test --gas-report || true
+
+    - name: Fetch baseline from base branch
+      shell: bash
+      run: |
+        git fetch origin ${{ inputs.baseline-branch }}
+        git show origin/${{ inputs.baseline-branch }}:.gas-baseline.json > /tmp/baseline.json 2>/dev/null || echo "{}" > /tmp/baseline.json
+
+    - name: Generate diff report
+      shell: bash
+      id: diff
+      run: |
+        npx tact-gas-profiler diff -c gas-report.json -b /tmp/baseline.json -t ${{ inputs.threshold }} > /tmp/report.md
+        echo "report<<EOF" >> $GITHUB_OUTPUT
+        cat /tmp/report.md >> $GITHUB_OUTPUT
+        echo "EOF" >> $GITHUB_OUTPUT
+
+    - name: Comment on PR
+      uses: actions/github-script@v7
+      if: github.event_name == 'pull_request'
+      with:
+        github-token: ${{ inputs.github-token }}
+        script: |
+          const report = `${{ steps.diff.outputs.report }}`;
+          github.rest.issues.createComment({
+            issue_number: context.issue.number,
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            body: report
+          });
+
+branding:
+  icon: 'zap'
+  color: 'blue'
